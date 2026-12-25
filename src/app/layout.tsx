@@ -4,11 +4,12 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Coit Cache - Limited Edition Collectible",
   description: "Limited by design. Coit Cache collectible - only 250 made. A unique piece of San Francisco history.",
-  metadataBase: new URL("https://wassuh.com"),
+  metadataBase: new URL("https://intervolz.com"),
+  alternates: { canonical: "https://intervolz.com/wassuh/" },
   openGraph: {
     title: "Coit Cache - Limited Edition Collectible",
     description: "Limited by design. Coit Cache collectible - only 250 made.",
-    url: "https://wassuh.com",
+    url: "https://intervolz.com/wassuh/",
     siteName: "wassuh",
     type: "website",
   },

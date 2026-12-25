@@ -1,20 +1,5 @@
-export interface Product {
-  id: string;
-  name: string;
-  description: string;
-  price: number;
-  totalQuantity: number;
-  availableQuantity: number;
-  modelPath: string;
-  position: [number, number, number];
-}
+/** Which Coit Tower stands on the hill. */
+export type TowerModel = 'cache' | 'ornament';
 
-export interface Purchase {
-  id: string;
-  productId: string;
-  serialNumber: number;
-  customerEmail: string;
-  stripeSessionId: string;
-  createdAt: Date;
-  status: 'pending' | 'confirmed' | 'shipped';
-}
+/** Which landmark the camera looks at. */
+export type Landmark = 'coit' | 'transamerica';
