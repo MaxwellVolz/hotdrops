@@ -1,21 +1,28 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useLoader } from '@react-three/fiber';
 import { useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeVertices } from 'three-stdlib';
 import { asset } from '@/lib/asset';
 import { night } from '@/lib/daylight';
 import city from '@/data/city.json';
+import Hotspot from './Hotspot';
+import type { Landmark } from '@/types';
 
 const CITY_URL = asset('/3d/city.glb');
 const GROUND_URL = asset('/3d/ground.webp');
 const TREES_URL = asset('/3d/trees.bin');
 
-/** Height of the hilltop the tower stands on, in scene units. The tower's plinth starts just under it. */
-const HILLTOP_Y = -1.8;
+/** Height of the levelled hilltop, in scene units: where the foot of the tower stands. */
+export const HILLTOP_Y = -0.99;
 const VERTICAL_STRETCH = 1.5;
-export const CITY_Y = HILLTOP_Y - city.coitGround * VERTICAL_STRETCH * city.metre;
+const CITY_Y = HILLTOP_Y - city.coitGround * VERTICAL_STRETCH * city.metre;
+
+const [PX, PY, PZ] = city.pyramid.position;
+const PYRAMID_HEIGHT = city.pyramid.height * city.metre;
+export const PYRAMID_CENTRE: [number, number, number] = [PX, CITY_Y + PY + PYRAMID_HEIGHT * 0.48, PZ];
 
 /**
  * Facades are drawn in the shader. The generator stores (bay, storey) in uv for every wall, with a
@@ -91,19 +98,29 @@ function waterMaterial() {
   return { material, time };
 }
 
+/** A low sphere with shared corners: a sixth of the vertices of the stock one, times ten thousand trees. */
+function ball(radius: number, detail: number) {
+  const g = new THREE.IcosahedronGeometry(radius, detail);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal'); // flat shading works it out per face
+  const merged = mergeVertices(g, 1e-3);
+  merged.computeVertexNormals();
+  return merged;
+}
+
 function Trees() {
   const data = useLoader(THREE.FileLoader, TREES_URL, (l) => {
     (l as THREE.FileLoader).setResponseType('arraybuffer');
   }) as unknown as ArrayBuffer;
 
-  const mesh = useMemo(() => {
+  const [mesh, caster] = useMemo(() => {
     // Five floats a tree: base x, y, z, height, crown radius.
     const t = new Float32Array(data);
     const spots: number[] = [];
-    // Keep clear of the oversized tower's plinth.
+    // Keep clear of the oversized tower.
     for (let i = 0; i < t.length; i += 5) if (Math.hypot(t[i], t[i + 2]) > 0.55) spots.push(i);
 
-    const crown = new THREE.IcosahedronGeometry(1, 1);
+    const crown = ball(1, 1);
     const m = new THREE.InstancedMesh(
       crown,
       new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }),
@@ -125,20 +142,32 @@ function Trees() {
       m.setMatrixAt(n, matrix);
       m.setColorAt(n, color.setHSL(0.26 + jitter * 0.08, 0.32 + jitter * 0.12, 0.25 + jitter * 0.1));
     });
-    m.castShadow = true;
     m.receiveShadow = true;
     m.computeBoundingSphere();
-    return m;
+    // Shadows are redrawn every frame, so they come from a 20-sided crown that is never seen itself.
+    const c = new THREE.InstancedMesh(
+      ball(1.05, 0),
+      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+      spots.length,
+    );
+    c.instanceMatrix = m.instanceMatrix;
+    c.castShadow = true;
+    c.computeBoundingSphere();
+    return [m, c];
   }, [data]);
 
-  useEffect(() => () => { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); }, [mesh]);
-  return <primitive object={mesh} />;
+  useEffect(() => () => {
+    for (const m of [mesh, caster]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+  }, [mesh, caster]);
+  return <><primitive object={mesh} /><primitive object={caster} /></>;
 }
 
-export default function City() {
+export default function City({ focus, onFocus }: { focus: Landmark; onFocus: (l: Landmark) => void }) {
   const { scene } = useGLTF(CITY_URL);
   const ground = useTexture(GROUND_URL);
   const water = useMemo(waterMaterial, []);
+  const hovered = useRef(false);
+  const onHover = useCallback((on: boolean) => { hovered.current = on; }, []);
   const pyramidMaterial = useRef<THREE.MeshStandardMaterial>(null);
 
   useMemo(() => {
@@ -154,7 +183,9 @@ export default function City() {
       o.castShadow = true;
       o.receiveShadow = true;
       const name = o.name || o.parent?.name || '';
-      if (name.startsWith('buildings')) o.material = buildings;
+      if (name.startsWith('buildings')) { o.material = buildings; o.castShadow = false; }
+      // Simplified blocks that only ever cast shadows.
+      else if (name === 'shadow') { o.material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }); o.receiveShadow = false; }
       else if (name === 'terrain') { o.material = new THREE.MeshStandardMaterial({ map: ground, roughness: 0.95 }); o.castShadow = false; }
       else if (name === 'piers') o.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
       else if (name === 'transamerica') o.material = quartz;
@@ -163,14 +194,23 @@ export default function City() {
 
   useFrame((_, delta) => {
     water.time.value += delta;
-    // The pyramid is floodlit after dark.
-    if (pyramidMaterial.current) pyramidMaterial.current.emissiveIntensity = 0.04 * night.value;
+    // The pyramid is floodlit after dark, and warms up under the pointer.
+    const m = pyramidMaterial.current;
+    if (m) m.emissiveIntensity = THREE.MathUtils.damp(m.emissiveIntensity, 0.04 * night.value + (hovered.current ? 0.22 : 0), 10, delta);
   });
 
   return (
     <group position={[0, CITY_Y, 0]}>
       <primitive object={scene} />
       <Trees />
+      <Hotspot
+        active={focus !== 'transamerica'}
+        onSelect={() => { hovered.current = false; onFocus('transamerica'); }}
+        onHover={onHover}
+        position={[PX, PY + PYRAMID_HEIGHT / 2, PZ]}
+      >
+        <cylinderGeometry args={[0.14, 0.62, PYRAMID_HEIGHT * 1.04, 8]} />
+      </Hotspot>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.6 * city.metre, 0]} material={water.material} receiveShadow>
         <circleGeometry args={[city.radius + 1.2, 128]} />
       </mesh>

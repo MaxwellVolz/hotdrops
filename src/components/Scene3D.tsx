@@ -1,11 +1,11 @@
 'use client';
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, PerformanceMonitor } from '@react-three/drei';
+import { PerformanceMonitor } from '@react-three/drei';
 import { EffectComposer, Bloom, Noise, Vignette } from '@react-three/postprocessing';
 import { Suspense, useMemo, useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
-import { Vector3 } from 'three';
+import CameraRig from './CameraRig';
 import City from './City';
 import CoitTower from './CoitTower';
 import ModelSwitch from './ModelSwitch';
@@ -15,55 +15,18 @@ import ProductGallery from './ProductGallery';
 import Weather from './Weather';
 import { useLoading } from '@/contexts/LoadingContext';
 import { night } from '@/lib/daylight';
-import type { TowerModel } from '@/types';
+import type { Landmark, TowerModel } from '@/types';
 
 /** Where the sun starts: mid-morning, so the first look at the city is in daylight. */
 const START_ANGLE = (35 * Math.PI) / 180;
 
-function CameraAnimation() {
-  const { camera } = useThree();
-  const { isLoaded } = useLoading();
-  const startPosition = useRef(new Vector3(-12, 13, -15));
-  const targetPosition = useRef(new Vector3(-2.3, 0.95, -2.7));
-  const animationProgress = useRef(0);
-  const isAnimating = useRef(false);
-
-  useEffect(() => {
-    camera.position.copy(startPosition.current);
-  }, [camera]);
-
-  useEffect(() => {
-    if (isLoaded) {
-      isAnimating.current = true;
-    }
-  }, [isLoaded]);
-
-  useFrame((state, delta) => {
-    if (isAnimating.current && animationProgress.current < 1) {
-      animationProgress.current += delta * 0.4;
-
-      if (animationProgress.current >= 1) {
-        animationProgress.current = 1;
-        isAnimating.current = false;
-      }
-
-      const t = 1 - Math.pow(1 - animationProgress.current, 3);
-      camera.position.lerpVectors(startPosition.current, targetPosition.current, t);
-    }
-  });
-
-  return null;
-}
-
-/** Shadow maps cover the whole city, so redraw them a few times a second, not every frame. */
-function useSlowShadows(ref: React.RefObject<THREE.DirectionalLight | null>, offset: number) {
-  const frame = useRef(offset);
+/** Redraw a light's shadows every frame, so they glide, but only while the light is up. */
+function useShadowsWhenUp(ref: React.RefObject<THREE.DirectionalLight | null>) {
   useFrame(() => {
     const light = ref.current;
     if (!light) return;
     light.shadow.autoUpdate = false;
-    const due = frame.current++ % 4 === 0;
-    if (due && (light.intensity > 0.01 || !light.shadow.map)) light.shadow.needsUpdate = true;
+    light.shadow.needsUpdate = light.intensity > 0.01 || !light.shadow.map;
   });
 }
 
@@ -83,7 +46,7 @@ function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
   const lightRef = useRef<THREE.DirectionalLight>(null);
   const glowRef = useRef<THREE.Mesh>(null);
   const { scene } = useThree();
-  useSlowShadows(lightRef, 0);
+  useShadowsWhenUp(lightRef);
 
   useFrame((state) => {
     const time = state.clock.elapsedTime * speed;
@@ -211,7 +174,7 @@ function OrbitingMoon({ speed = 0.05 }: { speed?: number }) {
   const moonRef = useRef<THREE.Mesh>(null);
   const lightRef = useRef<THREE.DirectionalLight>(null);
   const glowRef = useRef<THREE.Mesh>(null);
-  useSlowShadows(lightRef, 2);
+  useShadowsWhenUp(lightRef);
 
   useFrame((state) => {
     const time = state.clock.elapsedTime * speed;
@@ -304,9 +267,13 @@ const TOWERS: Record<TowerModel, { title: string; blurb: string }> = {
   ornament: { title: 'Coit Ornament', blurb: 'A Coit Tower for the tree, lit from inside by a tiny LED.' },
 };
 
+const PYRAMID = { title: 'Transamerica Pyramid', blurb: 'My 6 inch Transamerica ornament, standing where the real one does.' };
+
 export default function Scene3D() {
   const [rainEnabled, setRainEnabled] = useState(false);
-  const [model, setModel] = useState<TowerModel>('cache');
+  const [model, setModel] = useState<TowerModel>('ornament');
+  const [focus, setFocus] = useState<Landmark>('coit');
+  const label = focus === 'coit' ? TOWERS[model] : PYRAMID;
 
   // Phones and slow GPUs get fewer pixels. The canvas only mounts in the browser, but this
   // component is also prerendered, so the pointer check has to wait for an effect.
@@ -333,15 +300,15 @@ export default function Scene3D() {
       >
         <PerformanceMonitor onDecline={() => setSlow(true)} bounds={() => [28, 50]} />
         <Suspense fallback={null}>
-          <CameraAnimation />
+          <CameraRig focus={focus} />
           <OrbitingSun speed={.1} />
           <OrbitingMoon speed={.1} />
           {/* <fogExp2 attach="fog" args={['#1e293b', 0.15]} /> */}
           <SkyLight />
 
 
-          <City />
-          <CoitTower model={model} />
+          <City focus={focus} onFocus={setFocus} />
+          <CoitTower model={model} focused={focus === 'coit'} onFocus={() => setFocus('coit')} />
           <Ready />
 
           <Weather enabled={rainEnabled} intensity={0.5} />
@@ -356,18 +323,6 @@ export default function Scene3D() {
             color="#fff8dc"
           />
 
-          <OrbitControls
-            target={[0, 0, 0]}
-            enablePan={true}
-            enableZoom={true}
-            enableRotate={true}
-            minDistance={0.5}
-            maxDistance={26}
-            maxPolarAngle={Math.PI / 2}
-            autoRotate
-            autoRotateSpeed={-0.2}
-          />
-
           <EffectComposer multisampling={touch || slow ? 0 : 4}>
             <Bloom intensity={0.55} luminanceThreshold={0.95} luminanceSmoothing={0.3} mipmapBlur />
             <Noise opacity={0.01} />
@@ -380,12 +335,19 @@ export default function Scene3D() {
       <div className="absolute top-4 left-1/2 -translate-x-1/2 md:left-6 md:translate-x-0 md:top-6 z-10 transition-all duration-500 w-[calc(100%-2rem)] md:w-auto max-w-md md:max-w-none">
         <div className="backdrop-blur-xl bg-gradient-to-br from-white/15 to-white/5 p-3 md:p-6 rounded-xl border border-white/10 shadow-2xl shadow-black/20 hover:shadow-black/30 transition-all duration-300 text-center md:text-left">
           <h1 className="text-2xl md:text-4xl font-bold text-white mb-1 md:mb-2 tracking-tight" style={{ textShadow: '0 2px 12px rgba(0,0,0,0.3)' }}>
-            {TOWERS[model].title}
+            {label.title}
           </h1>
           <p className="text-blue-100/90 text-xs md:text-sm font-medium tracking-wide md:max-w-xs" style={{ textShadow: '0 1px 8px rgba(0,0,0,0.2)' }}>
-            {TOWERS[model].blurb}
+            {label.blurb}
           </p>
-          <ModelSwitch model={model} onChange={setModel} />
+          {focus === 'coit' && <ModelSwitch model={model} onChange={setModel} />}
+          <button
+            type="button"
+            onClick={() => setFocus(focus === 'coit' ? 'transamerica' : 'coit')}
+            className="mt-2 block mx-auto md:mx-0 py-1 text-xs md:text-sm font-semibold text-white/90 underline underline-offset-4 decoration-white/40 hover:decoration-white transition-colors"
+          >
+            {focus === 'coit' ? 'See the Transamerica Pyramid' : 'Back to Coit Tower'}
+          </button>
         </div>
       </div>
 
@@ -399,7 +361,7 @@ export default function Scene3D() {
 
       <div className="hidden md:block absolute top-4 right-4 md:top-6 md:right-6 z-10">
         <div className="backdrop-blur-xl bg-gradient-to-br from-white/10 to-white/5 px-3 py-2 rounded-xl border border-white/10 shadow-lg">
-          <p className="text-xs text-white/70 font-medium">Drag to explore</p>
+          <p className="text-xs text-white/70 font-medium">Drag to explore, click a tower to visit it</p>
         </div>
       </div>
 

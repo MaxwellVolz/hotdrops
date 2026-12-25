@@ -5,17 +5,30 @@ import { useFrame } from '@react-three/fiber';
 import { useAnimations, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { asset } from '@/lib/asset';
+import { HILLTOP_Y } from './City';
+import Hotspot from './Hotspot';
 import type { TowerModel } from '@/types';
 
 const PROPS_URL = asset('/3d/props.glb');
 const ORNAMENT_URL = asset('/3d/coit_ornament.glb');
 
-/** Both towers stand on the plinth, and the ornament is scaled to the cache's height. */
-const PLINTH_TOP = -0.99;
+/** The ornament is scaled to the cache's height. Its parts are in millimetres, from its build.py. */
 const ORNAMENT_SCALE = 1.98 / 131.8; // 131.8 mm to the parapet
-const LED_MM = 34;
+const FLANGE = 1.6; // the shell sits on the cap's flange
+const LED = { base: 5.0, shoulder: 27.2, top: 37.6, body: 5.5, lens: 5.45 }; // body as gripped: the clip's bore is 5.55
+const LENS_MIDDLE = (LED.shoulder + LED.top) / 2;
 
-/** Grows its children up from the plinth when shown, and shrinks them away when not. */
+/** The reveal: the shell lifts off its cap to show the light, then goes back. Seconds, and millimetres. */
+const REVEAL = { closed: 5, up: 2, open: 3.5, down: 2, lift: 52, headStart: 1.5 };
+const CYCLE = REVEAL.closed + REVEAL.up + REVEAL.open + REVEAL.down;
+function liftAt(seconds: number) {
+  const t = (seconds % CYCLE) - REVEAL.closed;
+  const up = THREE.MathUtils.smootherstep(t, 0, REVEAL.up);
+  const down = THREE.MathUtils.smootherstep(t, REVEAL.up + REVEAL.open, REVEAL.up + REVEAL.open + REVEAL.down);
+  return REVEAL.lift * (up - down);
+}
+
+/** Grows its children up from the ground when shown, and shrinks them away when not. */
 function Swap({ shown, children }: { shown: boolean; children: ReactNode }) {
   const ref = useRef<THREE.Group>(null);
   const size = useRef(shown ? 1 : 0);
@@ -26,84 +39,131 @@ function Swap({ shown, children }: { shown: boolean; children: ReactNode }) {
     ref.current.scale.setScalar(Math.max(size.current, 0.001));
     ref.current.rotation.y = (1 - size.current) * Math.PI;
   });
-  return <group ref={ref} position={[0, PLINTH_TOP, 0]}><group position={[0, -PLINTH_TOP, 0]}>{children}</group></group>;
+  return <group ref={ref} position={[0, HILLTOP_Y, 0]}><group position={[0, -HILLTOP_Y, 0]}>{children}</group></group>;
 }
 
-/** The light-up ornament: PLA that glows from the LED in its base, brightest low down and through the arcade. */
-function Ornament({ lit }: { lit: boolean }) {
-  const { scene } = useGLTF(ORNAMENT_URL);
-  const glow = useMemo(() => ({ value: 0 }), []);
-  const lamp = useRef<THREE.PointLight>(null);
-  const crown = useRef<THREE.PointLight>(null);
+/** The bought light: a metal cylinder with a clear dome, clipped into the cap. */
+function Led({ glow }: { glow: { value: number } }) {
+  const bulb = useRef<THREE.MeshBasicMaterial>(null);
+  const dome = LED.top - LED.shoulder - LED.lens;
+  useFrame(() => { bulb.current?.color.setRGB(0.5, 0.48, 0.45).lerp(LIT, glow.value); });
+  const lens = useMemo(() => {
+    const points = [new THREE.Vector2(LED.lens, 0), new THREE.Vector2(LED.lens, dome)];
+    for (let i = 1; i <= 10; i++) {
+      const a = (i / 10) * (Math.PI / 2);
+      points.push(new THREE.Vector2(Math.cos(a) * LED.lens, dome + Math.sin(a) * LED.lens));
+    }
+    return points;
+  }, [dome]);
+  return (
+    <>
+      <mesh position={[0, (LED.base + LED.shoulder) / 2, 0]}>
+        <cylinderGeometry args={[LED.body, LED.body, LED.shoulder - LED.base, 40]} />
+        <meshStandardMaterial color="#c3c8d0" metalness={0.75} roughness={0.3} />
+      </mesh>
+      <mesh position={[0, LED.shoulder, 0]}>
+        <latheGeometry args={[lens, 32]} />
+        <meshBasicMaterial ref={bulb} toneMapped={false} />
+      </mesh>
+    </>
+  );
+}
+const LIT = new THREE.Color(2.4, 1.75, 1.0);
 
-  // The packed mesh stores positions in a unit box; this matrix takes them back to millimetres.
-  const unpack = useMemo(() => {
-    const matrix = new THREE.Matrix4();
-    scene.traverse((o) => {
+/** The light-up ornament. The LED stands still in the cap, and the shell glows by how far each spot is from it. */
+function Ornament({ lit }: { lit: boolean }) {
+  const { nodes } = useGLTF(ORNAMENT_URL);
+  const glow = useMemo(() => ({ value: 0 }), []);
+  /** Height of the lens measured up the shell. It drops as the shell lifts. */
+  const lensAt = useMemo(() => ({ value: LENS_MIDDLE - FLANGE }), []);
+  const lamp = useRef<THREE.PointLight>(null);
+  const shell = useRef<THREE.Group>(null);
+  const clock = useRef(REVEAL.headStart);
+  const still = useRef(false);
+
+  useEffect(() => { still.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches; }, []);
+  useEffect(() => { if (lit) clock.current = REVEAL.headStart; }, [lit]);
+
+  const shellMaterial = useMemo(() => {
+    // The packed mesh stores positions in a unit box; this matrix takes them back to millimetres.
+    const unpack = new THREE.Matrix4();
+    nodes.tower.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
-      for (let n: THREE.Object3D | null = o; n && n !== scene; n = n.parent) {
+      for (let n: THREE.Object3D | null = o; n; n = n === nodes.tower ? null : n.parent) {
         n.updateMatrix();
-        matrix.premultiply(n.matrix);
+        unpack.premultiply(n.matrix);
       }
     });
-    return { value: matrix };
-  }, [scene]);
-
-  const material = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.5, side: THREE.DoubleSide });
     m.onBeforeCompile = (shader) => {
       shader.uniforms.uGlow = glow;
+      shader.uniforms.uLens = lensAt;
+      shader.uniforms.uUnpack = { value: unpack };
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vMm;\nvarying vec3 vMmNormal;')
+        .replace('#include <common>', '#include <common>\nuniform mat4 uUnpack;\nvarying vec3 vMm;\nvarying vec3 vMmNormal;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          vMm = (UNPACK * vec4(position, 1.0)).xyz;
-          vMmNormal = normal;`)
-        .replace('#include <common>', '#include <common>\nuniform mat4 UNPACK;');
-      shader.uniforms.UNPACK = unpack;
+          vMm = (uUnpack * vec4(position, 1.0)).xyz;
+          vMmNormal = normal;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vMm;\nvarying vec3 vMmNormal;\nuniform float uGlow;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vMm;\nvarying vec3 vMmNormal;\nuniform float uGlow;\nuniform float uLens;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          float up = vMm.y;
+          float h = vMm.y - uLens;
+          // Light on a wall 16 mm from a small lamp, plus what bounces along the white bore.
+          float direct = pow(1.0 + h * h / 256.0, -1.5);
+          float bounce = 0.30 * exp(-abs(h) / 42.0);
+          // Faces that look inward show through the arcade, and are lit by what comes up the bore.
           float r = length(vMm.xz);
           float inward = r > 1.0 ? smoothstep(0.1, 0.7, -dot(normalize(vMmNormal.xz + 1e-5), vMm.xz / r)) : 0.0;
-          float inner = 1.0 - smoothstep(15.5, 16.8, r);
-          float shaft = exp(-pow((up - ${LED_MM.toFixed(1)}) / 34.0, 2.0));
-          float arcade = smoothstep(88.0, 98.0, up) * (1.0 - smoothstep(126.0, 131.0, up));
-          // The bore only shows through the arcade, so inner faces light up from there upwards.
-          float g = 0.10 + 0.50 * shaft + max(inward, inner) * 1.3 * arcade;
+          float inner = max(inward, 1.0 - smoothstep(15.5, 16.8, r));
+          float arcade = smoothstep(88.0, 98.0, vMm.y) * (1.0 - smoothstep(126.0, 131.0, vMm.y));
+          float g = 0.95 * direct + bounce + inner * arcade * 1.5 * exp(-abs(h) / 60.0);
           totalEmissiveRadiance += vec3(1.0, 0.56, 0.20) * g * uGlow;
         `);
     };
     return m;
-  }, [glow, unpack]);
+  }, [nodes, glow, lensAt]);
 
   useEffect(() => {
-    scene.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      o.material = material;
-      o.castShadow = true;
-      o.receiveShadow = true;
-    });
-  }, [scene, material]);
+    const capMaterial = new THREE.MeshStandardMaterial({ color: '#efe9de', roughness: 0.55 });
+    for (const [part, material] of [[nodes.tower, shellMaterial], [nodes.cap, capMaterial]] as const) {
+      part.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        o.material = material;
+        o.castShadow = true;
+        o.receiveShadow = true;
+      });
+    }
+    return () => { capMaterial.dispose(); shellMaterial.dispose(); };
+  }, [nodes, shellMaterial]);
 
-  useFrame(({ clock }, delta) => {
-    glow.value = THREE.MathUtils.damp(glow.value, lit ? 1 : 0, 2.5, Math.min(delta, 0.1));
-    const flicker = 1 + 0.03 * Math.sin(clock.elapsedTime * 7) * Math.sin(clock.elapsedTime * 3.1);
-    if (lamp.current) lamp.current.intensity = 1.3 * glow.value * flicker;
-    if (crown.current) crown.current.intensity = 1.2 * glow.value * flicker;
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.1);
+    if (lit && !still.current) clock.current += dt;
+    const lift = still.current ? 0 : liftAt(clock.current);
+    glow.value = THREE.MathUtils.damp(glow.value, lit ? 1 : 0, 2.5, dt);
+    lensAt.value = LENS_MIDDLE - FLANGE - lift;
+    if (shell.current) shell.current.position.y = FLANGE + lift;
+    // Behind the shell only a little gets out; bare, the lamp lights the hilltop.
+    if (lamp.current) lamp.current.intensity = glow.value * THREE.MathUtils.lerp(0.5, 2, lift / REVEAL.lift);
   });
 
   return (
-    <group position={[0, PLINTH_TOP, 0]} scale={ORNAMENT_SCALE}>
-      <primitive object={scene} />
-      {/* Spill on the hill and through the arcade; the glow in the walls is in the material. */}
-      <pointLight ref={lamp} position={[0, 34, 0]} color="#ffa64d" distance={3.5} decay={1.6} intensity={0} />
-      <pointLight ref={crown} position={[0, 112, 0]} color="#ffb35c" distance={3} decay={1.6} intensity={0} />
+    <group position={[0, HILLTOP_Y, 0]} scale={ORNAMENT_SCALE}>
+      <group ref={shell} position={[0, FLANGE, 0]}><primitive object={nodes.tower} /></group>
+      <primitive object={nodes.cap} />
+      <Led glow={glow} />
+      <pointLight ref={lamp} position={[0, LENS_MIDDLE, 0]} color="#ffa64d" distance={3.5} decay={1.6} intensity={0} />
     </group>
   );
 }
 
-export default function CoitTower({ model }: { model: TowerModel }) {
+interface CoitTowerProps {
+  model: TowerModel;
+  focused: boolean;
+  onFocus: () => void;
+}
+
+export default function CoitTower({ model, focused, onFocus }: CoitTowerProps) {
   const root = useRef<THREE.Group>(null);
   const { nodes, animations } = useGLTF(PROPS_URL);
   const { actions } = useAnimations(animations, root);
@@ -113,22 +173,22 @@ export default function CoitTower({ model }: { model: TowerModel }) {
     Object.values(nodes).forEach((n) => {
       if (n instanceof THREE.Mesh) { n.castShadow = !/clouds_(city|water)/.test(n.parent?.name + n.name); n.receiveShadow = true; }
     });
-    // The plinth's normals are smoothed across its edges, which smears the lamp into a wedge.
-    nodes.coit_base.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.material = new THREE.MeshStandardMaterial({ color: '#e0e0e0', roughness: 0.5, flatShading: true });
-    });
   }, [actions, nodes]);
 
   return (
     <group ref={root}>
-      <primitive object={nodes.coit_base} />
       <Swap shown={model === 'cache'}>
         <primitive object={nodes.Cylinder006} />
         <primitive object={nodes.top_cap} />
       </Swap>
       <Swap shown={model === 'ornament'}><Ornament lit={model === 'ornament'} /></Swap>
-      <primitive object={nodes.clouds_city} />
-      <primitive object={nodes.clouds_water034} />
+      <group position={[0, 0.8, 0]}>
+        <primitive object={nodes.clouds_city} />
+        <primitive object={nodes.clouds_water034} />
+      </group>
+      <Hotspot active={!focused} onSelect={onFocus} position={[0, HILLTOP_Y + 1.05, 0]}>
+        <cylinderGeometry args={[0.36, 0.36, 2.1, 12]} />
+      </Hotspot>
       <primitive object={nodes.clouds_floating016} />
     </group>
   );

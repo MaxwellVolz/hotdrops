@@ -49,6 +49,9 @@ with rasterio.open(RAW/'dem.tif') as d:
     ground = ndi.map_coordinates(dem, [r - .5, c - .5], order=1, mode='constant', cval=0)
 del dem
 ground = ndi.gaussian_filter(ground, .7)
+# Level the hilltop: Coit Tower is drawn 2.3 times life size, so its foot is wider than the real summit.
+top = float(np.median(ground[np.hypot(gx, gy) < 14])); f = np.clip((np.hypot(gx, gy)-27)/28, 0, 1); f = f*f*(3-2*f)
+ground = top + (ground-top)*f
 def gnd(x, y):
     return ndi.map_coordinates(ground, [(np.asarray(y)+1480)/G - .5, (np.asarray(x)+1480)/G - .5], order=1, mode='nearest')
 water_z = float(np.median(ground[(gx > 900) & (gy > 600)]))
@@ -134,7 +137,7 @@ for f in json.load(open(RAW/'bldg.geojson'))['features']:
         if p.intersection(pyramid).area > .3*min(p.area, pyramid.area) or p.intersection(coit.buffer(6)).area > .3*p.area: continue
         feet.append(p)
 log('footprints', len(feet))
-B = Buf(); stats = dict(skipped=0, levels=0); tall = []; foot_union = []
+B = Buf(); SB = Buf(); stats = dict(skipped=0, levels=0); tall = []; foot_union = []
 def building(p):
     p = p.simplify(.35)
     if p.geom_type != 'Polygon' or p.area < 10: return
@@ -190,6 +193,9 @@ def building(p):
         for x in parts:
             x = x.simplify(.12)
             if x.geom_type != 'Polygon' or x.area < 3: continue
+            if k == 0 or (x.area > 25 and l-prev > 2):
+                y = x.simplify(.6)
+                if y.geom_type == 'Polygon' and y.area > 3: walls(SB, y, gm, prev, l, col); cap(SB, y, gm, l, col, -3)
             rim = .9 if l > 4 and x.area > 45 and (near or tw) else 0
             inner = x.buffer(-.4, join_style=2) if rim else None
             if rim and (inner.geom_type != 'Polygon' or inner.area < 25): rim = 0
@@ -280,7 +286,7 @@ rad = (1.1 + .26*tr[:, 2]).clip(1.6, 5.2)
 tb = np.c_[scene(tr[:, 0], tr[:, 1], 0, gnd(tr[:, 0], tr[:, 1])), tr[:, 2]*S, rad*S].astype('f4'); tb.tofile(OUT/'trees.bin')
 log('trees', len(tb))
 
-# ---- the two ornaments ------------------------------------------------------------------
+# ---- the Transamerica ornament ------------------------------------------------------------------
 def stl(name, scale):
     m = trimesh.load(ART/name); m.merge_vertices(); m.apply_translation([0, 0, -m.bounds[0][2]]); m.apply_scale(scale)
     f = m.triangles; nrm = np.repeat(m.face_normals, 3, 0); vn = m.vertex_normals[m.faces].reshape(-1, 3)
@@ -291,7 +297,6 @@ mr = np.asarray(pyramid.minimum_rotated_rectangle.exterior.coords)[:-1]; e = mr[
 ang = math.atan2(e[1], e[0]); ang = (ang + math.pi/4) % (math.pi/2) - math.pi/4     # nearest to due east; wings face east and west
 pc = np.asarray(pyramid.minimum_rotated_rectangle.centroid.coords[0]); pg = float(np.median(gnd(*(pc[:, None] + rng.uniform(-20, 20, (2, 99))))))
 tv, tnn = stl('transamerica_ornament/transamerica_ornament_tower.stl', 260/150.8*S)
-cv, cn = stl('coit_tower_ornament/coit_tower_ornament_tower.stl', 1)
 ppos = scene(pc[:1], pc[1:], 0, pg)[0]
 place = dict(pyramid=dict(position=ppos.tolist(), rotationY=ang, metres=pc.tolist(), ground=pg, height=260, footprint=float(np.hypot(*e))),
              coitGround=float(gnd([0], [0])[0]), seaLevel=float(water_z*VEX*S), metre=S, radius=RM*S, trees=len(tb))
@@ -319,12 +324,14 @@ class Glb:
         import struct
         path.write_bytes(struct.pack('<4sII', b'glTF', 2, 28+len(j)+len(s.b)) + struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(s.b), 0x004E4942) + s.b)
 log('uv range', buv.min(), buv.max()); buv = buv.clip(-16, 128); w = Glb()
-ctr = bp[bi.reshape(-1, 3)].mean(1); quad = (ctr[:, 0] > 0).astype(int) + 2*(ctr[:, 2] > 0)   # four tiles, so off-screen ones are culled
-for t in range(4):
-    f = bi.reshape(-1, 3)[quad == t]; u, inv = np.unique(f, return_inverse=True); w.mesh(f'buildings_{t}', bp[u], bn[u], inv.reshape(-1), bc[u], (buv[u]+16)/144)   # packed into [0, 1] so it can be quantised; Buildings.tsx unpacks it
+ctr = bp[bi.reshape(-1, 3)].mean(1); TILE = 6.6     # tiles, so what is off screen is culled
+tile = (np.floor(ctr[:, 0]/TILE)*100 + np.floor(ctr[:, 2]/TILE)).astype(int)
+for n, t in enumerate(np.unique(tile)):
+    f = bi.reshape(-1, 3)[tile == t]; u, inv = np.unique(f, return_inverse=True); w.mesh(f'buildings_{n}', bp[u], bn[u], inv.reshape(-1), bc[u], (buv[u]+16)/144)   # packed into [0, 1] so it can be quantised; City.tsx unpacks it
+# Shadows are redrawn every frame, so they come from these plain blocks instead: main roof levels only.
+sp, _, _, _, si = SB.arrays(); w.mesh('shadow', sp, np.tile([0., 1, 0], (len(sp), 1)), si); log('shadow tris', len(si)//3)
 w.mesh('terrain', tp, tn, ti, uv=tuv)
 pp, pn, pcq, puv, pi = PB.arrays(); w.mesh('piers', pp, pn, pi, pcq)
 w.mesh('transamerica', tv, tnn, translation=ppos.tolist(), rotation=[0, math.sin(ang/2), 0, math.cos(ang/2)])
 w.save(OUT/'city.raw.glb')
-o = Glb(); o.mesh('coit_ornament', cv, cn); o.save(OUT/'coit_ornament.raw.glb')
 log('done')

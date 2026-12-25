@@ -1,5 +1,5 @@
-// Keep the hand-made parts of the original Blender export (Coit Cache, its base, clouds and
-// their animations) and drop the old terrain, water and buildings.
+// Keep the hand-made parts of the original Blender export (Coit Cache, clouds and
+// their animations) and drop the old terrain, water, buildings and plinth.
 // Also pushes the cloud bank out to the edge of the new map.
 // Usage: node extract_props.mjs <old.glb> <props.raw.glb>   (needs @gltf-transform/core and /functions)
 import { NodeIO } from '@gltf-transform/core';
@@ -7,7 +7,7 @@ import { prune } from '@gltf-transform/functions';
 const [src, out] = process.argv.slice(2);
 const io = new NodeIO();
 const doc = await io.read(src);
-for (const n of doc.getRoot().listNodes()) if (/^(Terrain|water|buildings)/.test(n.getName())) n.dispose();
+for (const n of doc.getRoot().listNodes()) if (/^(Terrain|water|buildings|coit_base)/.test(n.getName())) n.dispose();
 
 // The cloud bank ringed a map 15 units wide; the new one is 19.6. Each cloud lump is its own
 // 80-triangle icosphere (240 loose vertices), so move every lump out past the new edge.
