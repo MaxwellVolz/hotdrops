@@ -267,7 +267,7 @@ const TOWERS: Record<TowerModel, { title: string; blurb: string }> = {
   ornament: { title: 'Coit Ornament', blurb: 'A Coit Tower for the tree, lit from inside by a tiny LED.' },
 };
 
-const PYRAMID = { title: 'Transamerica Pyramid', blurb: 'My 6 inch Transamerica ornament, standing where the real one does.' };
+const PYRAMID = { title: 'Transamerica Pyramid', blurb: 'My 6 inch Transamerica ornament, lit from inside by a tiny LED, standing where the real one does.' };
 
 export default function Scene3D() {
   const [rainEnabled, setRainEnabled] = useState(false);

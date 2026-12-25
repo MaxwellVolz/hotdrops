@@ -14,7 +14,7 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** What the camera looks at for each landmark, and where it stands to do it. */
 const VIEWS: Record<Landmark, { target: THREE.Vector3; from: THREE.Vector3 }> = {
   coit: { target: V(0, 0, 0), from: V(-2.3, 0.95, -2.7) },
-  transamerica: { target: V(...PYRAMID_CENTRE), from: V(...PYRAMID_CENTRE).add(V(-2.9, 1.1, -3.9)) },
+  transamerica: { target: V(...PYRAMID_CENTRE).add(V(0, 0.25, 0)), from: V(...PYRAMID_CENTRE).add(V(-3.2, 1.7, -4.3)) },
 };
 const START = V(-12, 13, -15);
 
