@@ -9,10 +9,12 @@ import { asset } from '@/lib/asset';
 import { night } from '@/lib/daylight';
 import city from '@/data/city.json';
 import Hotspot from './Hotspot';
+import LightUp from './LightUp';
 import type { Landmark } from '@/types';
 
 const CITY_URL = asset('/3d/city.glb');
 const GROUND_URL = asset('/3d/ground.webp');
+const PYRAMID_URL = asset('/3d/transamerica_ornament.glb');
 const TREES_URL = asset('/3d/trees.bin');
 
 /** Height of the levelled hilltop, in scene units: where the foot of the tower stands. */
@@ -23,6 +25,16 @@ const CITY_Y = HILLTOP_Y - city.coitGround * VERTICAL_STRETCH * city.metre;
 const [PX, PY, PZ] = city.pyramid.position;
 const PYRAMID_HEIGHT = city.pyramid.height * city.metre;
 export const PYRAMID_CENTRE: [number, number, number] = [PX, CITY_Y + PY + PYRAMID_HEIGHT * 0.48, PZ];
+
+/** The Transamerica ornament stands 152.4 mm tall with its cap on. */
+const PYRAMID_SCALE = PYRAMID_HEIGHT / 152.4;
+const PYRAMID_GLOW = `
+  // Light from a small lamp on a wall r mm away, plus what bounces up the narrowing bore.
+  float direct = 256.0 * r * pow(r * r + h * h, -1.5);
+  float bounce = 0.42 * exp(-abs(h) / 48.0);
+  // vShine is the wall's measured thickness: the window bands are the thinnest, so the brightest.
+  g = (direct + bounce) * mix(0.2, 0.95, vShine);
+`;
 
 /**
  * Facades are drawn in the shader. The generator stores (bay, storey) in uv for every wall, with a
@@ -168,7 +180,6 @@ export default function City({ focus, onFocus }: { focus: Landmark; onFocus: (l:
   const water = useMemo(waterMaterial, []);
   const hovered = useRef(false);
   const onHover = useCallback((on: boolean) => { hovered.current = on; }, []);
-  const pyramidMaterial = useRef<THREE.MeshStandardMaterial>(null);
 
   useMemo(() => {
     ground.colorSpace = THREE.SRGBColorSpace;
@@ -176,8 +187,6 @@ export default function City({ focus, onFocus }: { focus: Landmark; onFocus: (l:
     ground.anisotropy = 8;
     ground.needsUpdate = true;
     const buildings = buildingMaterial();
-    const quartz = new THREE.MeshStandardMaterial({ color: '#f1ece1', roughness: 0.55, emissive: '#ffd9a0', emissiveIntensity: 0 });
-    pyramidMaterial.current = quartz;
     scene.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.castShadow = true;
@@ -188,21 +197,30 @@ export default function City({ focus, onFocus }: { focus: Landmark; onFocus: (l:
       else if (name === 'shadow') { o.material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }); o.receiveShadow = false; }
       else if (name === 'terrain') { o.material = new THREE.MeshStandardMaterial({ map: ground, roughness: 0.95 }); o.castShadow = false; }
       else if (name === 'piers') o.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-      else if (name === 'transamerica') o.material = quartz;
     });
   }, [scene, ground]);
 
   useFrame((_, delta) => {
     water.time.value += delta;
-    // The pyramid is floodlit after dark, and warms up under the pointer.
-    const m = pyramidMaterial.current;
-    if (m) m.emissiveIntensity = THREE.MathUtils.damp(m.emissiveIntensity, 0.04 * night.value + (hovered.current ? 0.22 : 0), 10, delta);
   });
 
   return (
     <group position={[0, CITY_Y, 0]}>
       <primitive object={scene} />
       <Trees />
+      <group position={[PX, PY, PZ]} rotation={[0, city.pyramid.rotationY, 0]}>
+        <LightUp
+          url={PYRAMID_URL}
+          scale={PYRAMID_SCALE}
+          lift={44}
+          glowGlsl={PYRAMID_GLOW}
+          shine
+          lit
+          replay={focus === 'transamerica'}
+          offset={8}
+          highlight={hovered}
+        />
+      </group>
       <Hotspot
         active={focus !== 'transamerica'}
         onSelect={() => { hovered.current = false; onFocus('transamerica'); }}
@@ -219,3 +237,4 @@ export default function City({ focus, onFocus }: { focus: Landmark; onFocus: (l:
 }
 
 useGLTF.preload(CITY_URL);
+useGLTF.preload(PYRAMID_URL);

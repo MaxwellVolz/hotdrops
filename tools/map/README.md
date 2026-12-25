@@ -23,12 +23,12 @@ The Transamerica and Coit Tower ornaments come from the STLs in `~/_art`. `sourc
 ```bash
 ./fetch_inputs.sh
 python fetch_lidar.py 8 go          # about 93 million points; writes raw/lidar.npz
-python build_map.py raw out ~/_art  # about 30 s
-python build_ornament.py ~/_art/coit_tower_ornament out
+python build_map.py raw out # about 30 s
+python build_ornament.py ~/_art out
 node extract_props.mjs source/north_beach_web.glb out/props.raw.glb
 cd ../.. && tools/map/pack.sh tools/map/out
 ```
 
-Python needs numpy, scipy, shapely, trimesh, laspy, lazrs, rasterio, pyproj, mapbox_earcut, fast-simplification, pillow and requests. `extract_props.mjs` needs `@gltf-transform/core` and `@gltf-transform/functions`.
+Python needs numpy, scipy, shapely, trimesh, laspy, lazrs, rasterio, pyproj, mapbox_earcut, fast-simplification, rtree, pillow and requests. `extract_props.mjs` needs `@gltf-transform/core` and `@gltf-transform/functions`.
 
 Each roof is split into flat levels from the LiDAR heights and extruded. Pitched roofs therefore come out as steps. Windows are not modelled: they are drawn by the shader in `src/components/City.tsx`, from the bay and storey numbers the build stores in `uv`.

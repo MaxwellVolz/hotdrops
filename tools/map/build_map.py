@@ -5,7 +5,7 @@ S scene units per metre, ground heights stretched by VEX (as the original Blosm 
 building heights true. See README.md in this folder for the inputs in raw/.
 """
 import json, math, sys, time
-import numpy as np, shapely, rasterio, rasterio.features as rf, mapbox_earcut as earcut, trimesh
+import numpy as np, shapely, rasterio, rasterio.features as rf, mapbox_earcut as earcut
 from affine import Affine
 from pathlib import Path
 from PIL import Image, ImageDraw
@@ -14,7 +14,7 @@ from scipy import ndimage as ndi
 from shapely.geometry import shape, Polygon, MultiPolygon, LineString, Point, box
 from shapely.ops import unary_union, polygonize
 
-RAW = Path(sys.argv[1]); OUT = Path(sys.argv[2]); ART = Path(sys.argv[3])
+RAW = Path(sys.argv[1]); OUT = Path(sys.argv[2])
 LAT, LON = 37.80238, -122.40582
 S = 0.013763606548309326; VEX = 1.5
 RM = 1420.0                      # radius of modelled ground, metres
@@ -286,17 +286,10 @@ rad = (1.1 + .26*tr[:, 2]).clip(1.6, 5.2)
 tb = np.c_[scene(tr[:, 0], tr[:, 1], 0, gnd(tr[:, 0], tr[:, 1])), tr[:, 2]*S, rad*S].astype('f4'); tb.tofile(OUT/'trees.bin')
 log('trees', len(tb))
 
-# ---- the Transamerica ornament ------------------------------------------------------------------
-def stl(name, scale):
-    m = trimesh.load(ART/name); m.merge_vertices(); m.apply_translation([0, 0, -m.bounds[0][2]]); m.apply_scale(scale)
-    f = m.triangles; nrm = np.repeat(m.face_normals, 3, 0); vn = m.vertex_normals[m.faces].reshape(-1, 3)
-    nn = np.where((nrm*vn).sum(1, keepdims=True) > .85, vn, nrm)           # smooth shallow edges, keep creases
-    v = f.reshape(-1, 3); fix = lambda a: np.c_[a[:, 0], a[:, 2], -a[:, 1]]
-    return fix(v), fix(nn)
+# ---- where the Transamerica ornament stands (build_ornament.py makes the model) -----------------
 mr = np.asarray(pyramid.minimum_rotated_rectangle.exterior.coords)[:-1]; e = mr[1]-mr[0]
 ang = math.atan2(e[1], e[0]); ang = (ang + math.pi/4) % (math.pi/2) - math.pi/4     # nearest to due east; wings face east and west
 pc = np.asarray(pyramid.minimum_rotated_rectangle.centroid.coords[0]); pg = float(np.median(gnd(*(pc[:, None] + rng.uniform(-20, 20, (2, 99))))))
-tv, tnn = stl('transamerica_ornament/transamerica_ornament_tower.stl', 260/150.8*S)
 ppos = scene(pc[:1], pc[1:], 0, pg)[0]
 place = dict(pyramid=dict(position=ppos.tolist(), rotationY=ang, metres=pc.tolist(), ground=pg, height=260, footprint=float(np.hypot(*e))),
              coitGround=float(gnd([0], [0])[0]), seaLevel=float(water_z*VEX*S), metre=S, radius=RM*S, trees=len(tb))
@@ -332,6 +325,5 @@ for n, t in enumerate(np.unique(tile)):
 sp, _, _, _, si = SB.arrays(); w.mesh('shadow', sp, np.tile([0., 1, 0], (len(sp), 1)), si); log('shadow tris', len(si)//3)
 w.mesh('terrain', tp, tn, ti, uv=tuv)
 pp, pn, pcq, puv, pi = PB.arrays(); w.mesh('piers', pp, pn, pi, pcq)
-w.mesh('transamerica', tv, tnn, translation=ppos.tolist(), rotation=[0, math.sin(ang/2), 0, math.cos(ang/2)])
 w.save(OUT/'city.raw.glb')
 log('done')
