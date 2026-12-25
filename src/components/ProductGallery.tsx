@@ -2,11 +2,12 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
+import { asset } from '@/lib/asset';
 
 const SAMPLE_IMAGES = [
-  '/product/coit-1.jpg',
-  '/product/coit-2.jpg',
-  '/product/coit-3.jpg',
+  asset('/product/coit-1.jpg'),
+  asset('/product/coit-2.jpg'),
+  asset('/product/coit-3.jpg'),
 ];
 
 const REVIEWS = [

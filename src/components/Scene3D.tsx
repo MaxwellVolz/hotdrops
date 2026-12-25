@@ -1,23 +1,30 @@
 'use client';
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
-import { EffectComposer, DepthOfField, Bloom, Noise, Vignette } from '@react-three/postprocessing';
-import { Suspense, useRef, useEffect, useState } from 'react';
+import { OrbitControls, PerformanceMonitor } from '@react-three/drei';
+import { EffectComposer, Bloom, Noise, Vignette } from '@react-three/postprocessing';
+import { Suspense, useMemo, useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { Vector3 } from 'three';
-import NorthBeachModel from './NorthBeachModel';
+import City from './City';
+import CoitTower from './CoitTower';
+import ModelSwitch from './ModelSwitch';
 import LoadingSpinner from './LoadingSpinner';
 import CTABox from './CTABox';
 import ProductGallery from './ProductGallery';
 import Weather from './Weather';
 import { useLoading } from '@/contexts/LoadingContext';
+import { night } from '@/lib/daylight';
+import type { TowerModel } from '@/types';
+
+/** Where the sun starts: mid-morning, so the first look at the city is in daylight. */
+const START_ANGLE = (35 * Math.PI) / 180;
 
 function CameraAnimation() {
   const { camera } = useThree();
   const { isLoaded } = useLoading();
-  const startPosition = useRef(new Vector3(-10, 15, 15));
-  const targetPosition = useRef(new Vector3(-2, 1, 2));
+  const startPosition = useRef(new Vector3(-12, 13, -15));
+  const targetPosition = useRef(new Vector3(-2.3, 0.95, -2.7));
   const animationProgress = useRef(0);
   const isAnimating = useRef(false);
 
@@ -48,30 +55,27 @@ function CameraAnimation() {
   return null;
 }
 
-function DynamicAmbientLight({ speed = 0.05 }: { speed?: number }) {
-  const lightRef = useRef<THREE.AmbientLight>(null);
-
-  useFrame((state) => {
-    const time = state.clock.elapsedTime * speed;
-    const radius = 20;
-    const angle = time;
-    const y = Math.sin(angle) * radius;
-    const sunHeight = y / radius; // -1 to 1
-
-    if (lightRef.current) {
-      if (sunHeight > 0) {
-        // Day - subtle ambient light
-        lightRef.current.intensity = 0.05 * sunHeight + 0.01;
-        lightRef.current.color.setHex(0xffffff); // White light
-      } else {
-        // Night - very dim blue ambient light
-        lightRef.current.intensity = 0.005;
-        lightRef.current.color.setHex(0x4488ff); // Blue light
-      }
-    }
+/** Shadow maps cover the whole city, so redraw them a few times a second, not every frame. */
+function useSlowShadows(ref: React.RefObject<THREE.DirectionalLight | null>, offset: number) {
+  const frame = useRef(offset);
+  useFrame(() => {
+    const light = ref.current;
+    if (!light) return;
+    light.shadow.autoUpdate = false;
+    const due = frame.current++ % 4 === 0;
+    if (due && (light.intensity > 0.01 || !light.shadow.map)) light.shadow.needsUpdate = true;
   });
+}
 
-  return <ambientLight ref={lightRef} intensity={0.01} />;
+function SkyLight() {
+  const ref = useRef<THREE.HemisphereLight>(null);
+  const day = useMemo(() => ({ sky: new THREE.Color('#cfe6ff'), dark: new THREE.Color('#5470b8') }), []);
+  useFrame(() => {
+    if (!ref.current) return;
+    ref.current.intensity = THREE.MathUtils.lerp(0.75, 0.22, night.value);
+    ref.current.color.lerpColors(day.sky, day.dark, night.value);
+  });
+  return <hemisphereLight ref={ref} groundColor="#6b5a48" intensity={0.75} />;
 }
 
 function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
@@ -79,6 +83,7 @@ function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
   const lightRef = useRef<THREE.DirectionalLight>(null);
   const glowRef = useRef<THREE.Mesh>(null);
   const { scene } = useThree();
+  useSlowShadows(lightRef, 0);
 
   useFrame((state) => {
     const time = state.clock.elapsedTime * speed;
@@ -86,7 +91,7 @@ function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
 
     // Vertical rotation around scene for day/night cycle with offset
     // Sun now takes moon's previous position (rotated back 30 degrees)
-    const angle = time - (30 * Math.PI / 180);
+    const angle = time + START_ANGLE;
     const x = Math.cos(angle) * radius + 3; // Offset from center
     const y = Math.sin(angle) * radius + 2; // Slight vertical offset
     const z = 2; // Offset from center depth
@@ -109,7 +114,7 @@ function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
       const lightAngle = angle + (20 * Math.PI / 180); // 20 degrees ahead in orbit
       const lightX = Math.cos(lightAngle) * radius + 3;
       const lightY = Math.sin(lightAngle) * radius + 2;
-      const lightZ = 2;
+      const lightZ = -11; // From the bay side, so the face the camera opens on is lit
 
       lightRef.current.position.set(lightX, lightY, lightZ);
       lightRef.current.target.position.set(0, 0, 0);
@@ -122,6 +127,7 @@ function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
 
     // Day/night cycle effects
     const sunHeight = y / radius; // -1 to 1
+    night.value = 1 - THREE.MathUtils.smoothstep(sunHeight, -0.12, 0.22);
 
     // Update scene background color with natural day/night progression
     if (scene.background instanceof THREE.Color) {
@@ -190,10 +196,10 @@ function OrbitingSun({ speed = 0.05 }: { speed?: number }) {
         castShadow
         shadow-mapSize={[4096, 4096]}
         shadow-camera-far={60}
-        shadow-camera-left={-20}
-        shadow-camera-right={20}
-        shadow-camera-top={20}
-        shadow-camera-bottom={-20}
+        shadow-camera-left={-21}
+        shadow-camera-right={21}
+        shadow-camera-top={21}
+        shadow-camera-bottom={-21}
         shadow-bias={-0.002}
         shadow-normalBias={0.05}
       />
@@ -205,13 +211,14 @@ function OrbitingMoon({ speed = 0.05 }: { speed?: number }) {
   const moonRef = useRef<THREE.Mesh>(null);
   const lightRef = useRef<THREE.DirectionalLight>(null);
   const glowRef = useRef<THREE.Mesh>(null);
+  useSlowShadows(lightRef, 2);
 
   useFrame((state) => {
     const time = state.clock.elapsedTime * speed;
     const radius = 25;
 
     // Moon rotates directly opposite to sun (180 degrees apart)
-    const sunAngle = time - (30 * Math.PI / 180); // Sun's current angle
+    const sunAngle = time + START_ANGLE; // Sun's current angle
     const angle = sunAngle + Math.PI; // Moon is 180 degrees opposite
     const x = Math.cos(angle) * radius - 2; // Different offset from sun
     const y = Math.sin(angle) * radius + 1; // Slight vertical offset
@@ -261,10 +268,10 @@ function OrbitingMoon({ speed = 0.05 }: { speed?: number }) {
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-far={60}
-        shadow-camera-left={-20}
-        shadow-camera-right={20}
-        shadow-camera-top={20}
-        shadow-camera-bottom={-20}
+        shadow-camera-left={-21}
+        shadow-camera-right={21}
+        shadow-camera-top={21}
+        shadow-camera-bottom={-21}
         shadow-bias={-0.001}
         shadow-normalBias={0.02}
       />
@@ -273,8 +280,40 @@ function OrbitingMoon({ speed = 0.05 }: { speed?: number }) {
 }
 
 
+/** Rendered once every model has loaded, because it shares their Suspense boundary. */
+function Ready() {
+  const { setLoaded } = useLoading();
+  useEffect(() => {
+    const timer = setTimeout(setLoaded, 500);
+    return () => clearTimeout(timer);
+  }, [setLoaded]);
+  return null;
+}
+
+/** OpenStreetMap's licence asks for a visible credit. */
+function MapCredit() {
+  return (
+    <>
+      Map © <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>, DataSF, USGS
+    </>
+  );
+}
+
+const TOWERS: Record<TowerModel, { title: string; blurb: string }> = {
+  cache: { title: 'Coit Cache', blurb: 'A pocket-sized Coit Tower. Store your keepsakes in a San Francisco icon.' },
+  ornament: { title: 'Coit Ornament', blurb: 'A Coit Tower for the tree, lit from inside by a tiny LED.' },
+};
+
 export default function Scene3D() {
   const [rainEnabled, setRainEnabled] = useState(false);
+  const [model, setModel] = useState<TowerModel>('cache');
+
+  // Phones and slow GPUs get fewer pixels. The canvas only mounts in the browser, but this
+  // component is also prerendered, so the pointer check has to wait for an effect.
+  const [touch, setTouch] = useState(false);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => setTouch(window.matchMedia('(pointer: coarse)').matches), []);
+  const dpr: [number, number] = slow ? [1, 1] : touch ? [1, 1.25] : [1, 1.75];
 
   const toggleRain = () => {
     setRainEnabled(!rainEnabled);
@@ -287,19 +326,23 @@ export default function Scene3D() {
       <div className="absolute top-0 left-0 w-full h-full bg-[linear-gradient(45deg,transparent_49%,rgba(255,255,255,0.03)_50%,transparent_51%)] bg-[length:20px_20px]" />
 
       <Canvas
-        camera={{ position: [0, 1, 2], fov: 80 }}
+        camera={{ position: [-12, 13, -15], fov: 60, near: 0.2, far: 140 }}
+        dpr={dpr}
         shadows={{ type: THREE.PCFSoftShadowMap }}
         className="w-full h-full"
       >
+        <PerformanceMonitor onDecline={() => setSlow(true)} bounds={() => [28, 50]} />
         <Suspense fallback={null}>
           <CameraAnimation />
           <OrbitingSun speed={.1} />
           <OrbitingMoon speed={.1} />
           {/* <fogExp2 attach="fog" args={['#1e293b', 0.15]} /> */}
-          <DynamicAmbientLight speed={0.05} />
+          <SkyLight />
 
 
-          <NorthBeachModel />
+          <City />
+          <CoitTower model={model} />
+          <Ready />
 
           <Weather enabled={rainEnabled} intensity={0.5} />
 
@@ -311,11 +354,6 @@ export default function Scene3D() {
             penumbra={0.8}
             intensity={2}
             color="#fff8dc"
-            castShadow
-            shadow-mapSize={[1024, 1024]}
-            shadow-camera-near={0.1}
-            shadow-camera-far={20}
-            shadow-bias={-0.0001}
           />
 
           <OrbitControls
@@ -324,24 +362,14 @@ export default function Scene3D() {
             enableZoom={true}
             enableRotate={true}
             minDistance={0.5}
-            maxDistance={20}
+            maxDistance={26}
             maxPolarAngle={Math.PI / 2}
             autoRotate
-            autoRotateSpeed={0.2}
+            autoRotateSpeed={-0.2}
           />
 
-          <EffectComposer>
-            <DepthOfField
-              focusDistance={0.0}
-              focalLength={0.03}
-              bokehScale={10}
-              height={720}
-            />
-            <Bloom
-              intensity={0.03}
-              luminanceThreshold={0.9}
-              luminanceSmoothing={0.9}
-            />
+          <EffectComposer multisampling={touch || slow ? 0 : 4}>
+            <Bloom intensity={0.55} luminanceThreshold={0.95} luminanceSmoothing={0.3} mipmapBlur />
             <Noise opacity={0.01} />
             <Vignette eskil={false} offset={0.1} darkness={0.5} />
           </EffectComposer>
@@ -352,11 +380,12 @@ export default function Scene3D() {
       <div className="absolute top-4 left-1/2 -translate-x-1/2 md:left-6 md:translate-x-0 md:top-6 z-10 transition-all duration-500 w-[calc(100%-2rem)] md:w-auto max-w-md md:max-w-none">
         <div className="backdrop-blur-xl bg-gradient-to-br from-white/15 to-white/5 p-3 md:p-6 rounded-xl border border-white/10 shadow-2xl shadow-black/20 hover:shadow-black/30 transition-all duration-300 text-center md:text-left">
           <h1 className="text-2xl md:text-4xl font-bold text-white mb-1 md:mb-2 tracking-tight" style={{ textShadow: '0 2px 12px rgba(0,0,0,0.3)' }}>
-            Coit Cache
+            {TOWERS[model].title}
           </h1>
           <p className="text-blue-100/90 text-xs md:text-sm font-medium tracking-wide md:max-w-xs" style={{ textShadow: '0 1px 8px rgba(0,0,0,0.2)' }}>
-            A pocket-sized Coit Tower. Store your keepsakes in a San Francisco icon.
+            {TOWERS[model].blurb}
           </p>
+          <ModelSwitch model={model} onChange={setModel} />
         </div>
       </div>
 
@@ -374,14 +403,12 @@ export default function Scene3D() {
         </div>
       </div>
 
-      <div className="absolute bottom-4 right-4 z-10">
-        <div className="backdrop-blur-xl bg-gradient-to-br from-white/10 to-white/5 px-2 py-1 rounded-xl border border-white/10 transition-all duration-300 hover:bg-white/15">
-          <div className="flex items-center gap-1 text-[10px] text-white/50">
-            <span>🔒</span>
-            <span>Powered by Stripe</span>
-          </div>
-        </div>
-      </div>
+      <p className="hidden md:block absolute top-20 right-6 z-10 text-[10px] text-white/70" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
+        <MapCredit />
+      </p>
+      <p className="md:hidden absolute bottom-24 left-0 right-0 z-10 text-center text-[10px] text-white/70" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
+        <MapCredit />
+      </p>
     </div>
   );
 }
