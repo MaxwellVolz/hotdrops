@@ -4,12 +4,12 @@ import type { TowerModel } from '@/types';
 
 const OPTIONS: { id: TowerModel; label: string }[] = [
   { id: 'cache', label: 'Cache' },
-  { id: 'ornament', label: '💡 Light-up ornament' },
+  { id: 'ornament', label: '💡 Ornament' },
 ];
 
 export default function ModelSwitch({ model, onChange }: { model: TowerModel; onChange: (m: TowerModel) => void }) {
   return (
-    <div role="group" aria-label="Choose a Coit Tower model" className="mt-3 inline-flex rounded-lg bg-black/25 p-1 border border-white/10">
+    <div role="group" aria-label="Choose a Coit Tower model" className="md:mt-3 inline-flex shrink-0 rounded-lg bg-black/25 p-1 border border-white/10">
       {OPTIONS.map(({ id, label }) => (
         <button
           key={id}

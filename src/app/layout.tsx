@@ -1,23 +1,39 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { SITE } from "@/lib/site";
 import "./globals.css";
 
+// The share image and icons are the files beside this one; tools/share makes them.
 export const metadata: Metadata = {
-  title: "Coit Cache - Limited Edition Collectible",
-  description: "Limited by design. Coit Cache collectible - only 250 made. A unique piece of San Francisco history.",
-  metadataBase: new URL("https://intervolz.com"),
-  alternates: { canonical: "https://intervolz.com/wassuh/" },
+  // The bare domain: Next adds the base path to the image URLs itself.
+  metadataBase: new URL("/", SITE.url),
+  title: SITE.title,
+  description: SITE.description,
+  applicationName: SITE.name,
+  authors: [SITE.author],
+  creator: SITE.author.name,
+  alternates: { canonical: SITE.url },
+  robots: { "max-image-preview": "large" },
+  formatDetection: { telephone: false, date: false, address: false, email: false },
+  appleWebApp: { capable: true, title: SITE.name, statusBarStyle: "black-translucent" },
   openGraph: {
-    title: "Coit Cache - Limited Edition Collectible",
-    description: "Limited by design. Coit Cache collectible - only 250 made.",
-    url: "https://intervolz.com/wassuh/",
-    siteName: "wassuh",
+    title: SITE.shareTitle,
+    description: SITE.description,
+    url: SITE.url,
+    siteName: SITE.name,
+    locale: "en_US",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Coit Cache - Limited Edition Collectible",
-    description: "Limited by design. Only 250 made.",
+    title: SITE.shareTitle,
+    description: SITE.description,
+    creator: "@maxxxvolz",
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: SITE.colour,
+  colorScheme: "dark",
 };
 
 export default function RootLayout({

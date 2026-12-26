@@ -43,8 +43,8 @@ export default function ContactModal({ isOpen, onClose }: { isOpen: boolean; onC
         >
           ×
         </button>
-        <h2 id="contact-title" className="text-2xl font-bold text-white mb-2 pr-8">Contact me for more information</h2>
-        <p className="text-white/75 mb-6">Send me a message and tell me which tower you’re after.</p>
+        <h2 id="contact-title" className="text-xl md:text-2xl font-bold text-white mb-4 md:mb-2 pr-8">Contact me for more information</h2>
+        <p className="hidden md:block text-white/75 mb-6">Send me a message and tell me which tower you’re after.</p>
         <ul className="grid gap-3">
           {CONTACTS.map(({ name, handle, href }) => (
             <li key={name}>
@@ -52,7 +52,7 @@ export default function ContactModal({ isOpen, onClose }: { isOpen: boolean; onC
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-4 py-3 text-white font-semibold transition-colors"
+                className="flex items-center justify-between gap-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-4 py-3 text-white font-semibold transition-colors"
               >
                 <span>{name}</span>
                 <span className="text-white/65 font-normal">{handle}</span>

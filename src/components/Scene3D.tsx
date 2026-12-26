@@ -332,21 +332,22 @@ export default function Scene3D() {
       </Canvas>
 
       {/* Premium header */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 md:left-6 md:translate-x-0 md:top-6 z-10 transition-all duration-500 w-[calc(100%-2rem)] md:w-auto max-w-md md:max-w-none">
-        <div className="backdrop-blur-xl bg-gradient-to-br from-white/15 to-white/5 p-3 md:p-6 rounded-xl border border-white/10 shadow-2xl shadow-black/20 hover:shadow-black/30 transition-all duration-300 text-center md:text-left">
-          <h1 className="text-2xl md:text-4xl font-bold text-white mb-1 md:mb-2 tracking-tight" style={{ textShadow: '0 2px 12px rgba(0,0,0,0.3)' }}>
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 md:left-6 md:translate-x-0 md:top-6 z-10 w-max max-w-[calc(100%-1rem)]">
+        <div className="backdrop-blur-xl bg-gradient-to-br from-white/15 to-white/5 p-1.5 md:p-6 rounded-xl border border-white/10 shadow-2xl shadow-black/20 hover:shadow-black/30 transition-all duration-300 flex items-center gap-1 md:block">
+          {/* On a phone the switch already names the Coit Tower model, so the panel stays one row. */}
+          <h1 className={`${focus === 'coit' ? 'max-md:sr-only' : 'max-md:pl-2'} text-sm md:text-4xl font-bold text-white md:mb-2 tracking-tight`} style={{ textShadow: '0 2px 12px rgba(0,0,0,0.3)' }}>
             {label.title}
           </h1>
-          <p className="text-blue-100/90 text-xs md:text-sm font-medium tracking-wide md:max-w-xs" style={{ textShadow: '0 1px 8px rgba(0,0,0,0.2)' }}>
+          <p className="hidden md:block text-blue-100/90 text-sm font-medium tracking-wide max-w-xs" style={{ textShadow: '0 1px 8px rgba(0,0,0,0.2)' }}>
             {label.blurb}
           </p>
           {focus === 'coit' && <ModelSwitch model={model} onChange={setModel} />}
           <button
             type="button"
             onClick={() => setFocus(focus === 'coit' ? 'transamerica' : 'coit')}
-            className="mt-2 block mx-auto md:mx-0 py-1 text-xs md:text-sm font-semibold text-white/90 underline underline-offset-4 decoration-white/40 hover:decoration-white transition-colors"
+            className="md:mt-2 block px-2.5 md:px-0 py-2.5 md:py-1 whitespace-nowrap text-xs md:text-sm font-semibold text-white/90 underline underline-offset-4 decoration-white/40 hover:decoration-white transition-colors"
           >
-            {focus === 'coit' ? 'See the Transamerica Pyramid' : 'Back to Coit Tower'}
+            {focus === 'coit' ? <><span className="max-md:hidden">Transamerica </span>Pyramid</> : 'Coit Tower'} →
           </button>
         </div>
       </div>
@@ -368,7 +369,7 @@ export default function Scene3D() {
       <p className="hidden md:block absolute top-20 right-6 z-10 text-[10px] text-white/70" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
         <MapCredit />
       </p>
-      <p className="md:hidden absolute bottom-24 left-0 right-0 z-10 text-center text-[10px] text-white/70" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
+      <p className="md:hidden absolute bottom-3 left-0 right-0 z-10 text-center text-[10px] text-white/70" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
         <MapCredit />
       </p>
     </div>
