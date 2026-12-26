@@ -218,6 +218,7 @@ export default function City({ focus, onFocus }: { focus: Landmark; onFocus: (l:
           lit
           replay={focus === 'transamerica'}
           offset={8}
+          hue={0.58}
           highlight={hovered}
         />
       </group>

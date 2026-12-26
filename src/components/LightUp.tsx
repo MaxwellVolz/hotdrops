@@ -9,7 +9,10 @@ import * as THREE from 'three';
 const FLANGE = 1.6; // the shell sits on the cap's flange
 const LED = { base: 5.0, shoulder: 27.2, top: 37.6, body: 5.5, lens: 5.45 }; // body as gripped: the clip's bore is 5.55
 const LENS_MIDDLE = (LED.shoulder + LED.top) / 2;
-const LIT = new THREE.Color(2.4, 1.75, 1.0);
+
+/** The light drifts once round the colour wheel in this many seconds. */
+const COLOUR_CYCLE = 40;
+const OFF = new THREE.Color(0.5, 0.48, 0.45);
 
 /** The reveal: the shell lifts off its cap to show the light, then goes back. Seconds. */
 const REVEAL = { closed: 5, up: 2, open: 3.5, down: 2, headStart: 1.5 };
@@ -22,10 +25,15 @@ function openAt(seconds: number) {
 }
 
 /** The bought light: a metal cylinder with a clear dome, clipped into the cap. */
-function Led({ glow }: { glow: { value: number } }) {
+function Led({ glow, colour }: { glow: { value: number }; colour: { value: THREE.Color } }) {
   const bulb = useRef<THREE.MeshBasicMaterial>(null);
   const dome = LED.top - LED.shoulder - LED.lens;
-  useFrame(() => { bulb.current?.color.setRGB(0.5, 0.48, 0.45).lerp(LIT, glow.value); });
+  const lit = useMemo(() => new THREE.Color(), []);
+  useFrame(() => {
+    // Paler and brighter than what it lights, as a bare bulb looks.
+    lit.copy(colour.value).multiplyScalar(1.5).addScalar(0.1);
+    bulb.current?.color.copy(OFF).lerp(lit, glow.value);
+  });
   const lens = useMemo(() => {
     const points = [new THREE.Vector2(LED.lens, 0), new THREE.Vector2(LED.lens, dome)];
     for (let i = 1; i <= 10; i++) {
@@ -67,14 +75,17 @@ interface LightUpProps {
   replay?: unknown;
   /** Seconds into the cycle to start at, so two ornaments do not move as one. */
   offset?: number;
+  /** Where on the colour wheel the light starts, 0 to 1. */
+  hue?: number;
   /** Warms the shell under the pointer. */
   highlight?: { current: boolean };
 }
 
 /** A light-up ornament. The LED stands still in the cap, and the shell glows by how far each spot is from it. */
-export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit, replay, offset = REVEAL.headStart, highlight }: LightUpProps) {
+export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit, replay, offset = REVEAL.headStart, hue = 0.08, highlight }: LightUpProps) {
   const { nodes } = useGLTF(url);
   const glow = useMemo(() => ({ value: 0 }), []);
+  const colour = useMemo(() => ({ value: new THREE.Color() }), []);
   /** Height of the lens measured up the shell. It drops as the shell lifts. */
   const lensAt = useMemo(() => ({ value: LENS_MIDDLE - FLANGE }), []);
   const lamp = useRef<THREE.PointLight>(null);
@@ -105,6 +116,7 @@ export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit
     m.customProgramCacheKey = () => glowGlsl;
     m.onBeforeCompile = (shader) => {
       shader.uniforms.uGlow = glow;
+      shader.uniforms.uColour = colour;
       shader.uniforms.uLens = lensAt;
       shader.uniforms.uUnpack = { value: unpack };
       const varyings = 'varying vec3 vMm;\nvarying vec3 vMmNormal;\nvarying float vShine;';
@@ -115,17 +127,17 @@ export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit
           vMmNormal = normal;
           vShine = ${shine ? 'color.r' : '1.0'};`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${varyings}\nuniform float uGlow;\nuniform float uLens;`)
+        .replace('#include <common>', `#include <common>\n${varyings}\nuniform float uGlow;\nuniform float uLens;\nuniform vec3 uColour;`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float h = vMm.y - uLens;
           float r = length(vMm.xz);
           float g = 0.0;
           ${glowGlsl}
-          totalEmissiveRadiance += vec3(1.0, 0.56, 0.20) * g * uGlow;
+          totalEmissiveRadiance += uColour * g * uGlow;
         `);
     };
     return m;
-  }, [nodes, glow, lensAt, glowGlsl, shine]);
+  }, [nodes, glow, colour, lensAt, glowGlsl, shine]);
 
   useEffect(() => {
     const capMaterial = new THREE.MeshStandardMaterial({ color: '#efe9de', roughness: 0.55 });
@@ -140,7 +152,8 @@ export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit
     return () => { capMaterial.dispose(); shellMaterial.dispose(); };
   }, [nodes, shellMaterial]);
 
-  useFrame((_, delta) => {
+  useFrame(({ clock: time }, delta) => {
+    colour.value.setHSL((hue + time.elapsedTime / COLOUR_CYCLE) % 1, 0.95, 0.6);
     const dt = Math.min(delta, 0.1);
     if (lit && !still.current) clock.current += dt;
     const open = still.current ? 0 : openAt(clock.current);
@@ -148,7 +161,10 @@ export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit
     lensAt.value = LENS_MIDDLE - FLANGE - open * lift;
     if (shell.current) shell.current.position.y = FLANGE + open * lift;
     // Behind the shell only a little gets out; bare, the lamp lights the ground.
-    if (lamp.current) lamp.current.intensity = glow.value * THREE.MathUtils.lerp(0.5, 2, open);
+    if (lamp.current) {
+      lamp.current.intensity = glow.value * THREE.MathUtils.lerp(0.5, 2, open);
+      lamp.current.color.copy(colour.value);
+    }
     shellMaterial.emissiveIntensity = THREE.MathUtils.damp(shellMaterial.emissiveIntensity, highlight?.current ? 0.22 : 0, 10, dt);
   });
 
@@ -156,8 +172,8 @@ export default function LightUp({ url, scale, lift, glowGlsl, shine = false, lit
     <group scale={scale}>
       <group ref={shell} position={[0, FLANGE, 0]}><primitive object={nodes.tower} /></group>
       <primitive object={nodes.cap} />
-      <Led glow={glow} />
-      <pointLight ref={lamp} position={[0, LENS_MIDDLE, 0]} color="#ffa64d" distance={3.5} decay={1.6} intensity={0} />
+      <Led glow={glow} colour={colour} />
+      <pointLight ref={lamp} position={[0, LENS_MIDDLE, 0]} distance={3.5} decay={1.6} intensity={0} />
     </group>
   );
 }
